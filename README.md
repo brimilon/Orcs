@@ -16,17 +16,23 @@ npm run dev      # abre http://localhost:5173
 
 1. **Elige 2 héroes** (Guerrero, Maga, Pícaro o Clériga) y su arma y armadura
    iniciales.
-2. **Avanza salón a salón.** Al entrar en cada salón se revela su carta y ocurre
-   uno de estos eventos:
+2. **Explora cruzando puertas.** Las flechas doradas flotando en los vanos
+   (parte del escenario 3D, clicables) llevan a territorio inexplorado; las
+   azules, a salones ya visitados — se puede retroceder libremente y la
+   mazmorra se bifurca. Al pisar una celda nueva se roba la siguiente carta de
+   la baraja y ocurre su evento:
    - **Nada** (lo más probable): polvo y ecos.
-   - **Monstruo**: combate por turnos con tiradas de d6. Ataca, defiéndete o usa
-     objetos de la bolsa.
+   - **Monstruo**: combate por turnos con marco de batalla estilo RPG.
    - **Sala de prueba**: una tirada de característica (Fuerza, Magia, Agilidad o
      Sabiduría — cada clase brilla en la suya). El éxito da a elegir una
      recompensa de la tabla de botín de esa sala.
    - **Trampa**: un héroe al azar debe superar una tirada o sufrir daño. Algunos
      abalorios anulan trampas.
-3. Al final de la baraja espera **el Señor de la Cripta**. Derrótalo para ganar.
+3. **Los dados los tiras tú**: cada tirada del jugador abre una bandeja 3D con
+   física real. Mantén pulsado para cargar fuerza y suelta: el impulso y el
+   giro dependen de la carga, y la cara que queda hacia arriba es la jugada.
+4. La última carta de la baraja es **la guarida del Señor de la Cripta**.
+   Derrótalo para ganar.
 
 ## Arquitectura
 
@@ -37,9 +43,9 @@ src/
 │   ├── items.ts     Catálogo de objetos por composición de efectos
 │   ├── heroes.ts    Clases jugables
 │   ├── monsters.ts  Bestiario y jefe final
-│   ├── dungeon.ts   Baraja de salones, pruebas, trampas y camino en rejilla
+│   ├── dungeon.ts   Baraja de cartas, rejilla ramificada, puertas y frontera
 │   ├── logic.ts     Cálculos derivados (stats con equipo, tiradas)
-│   └── reducer.ts   Máquina de estados del juego (useReducer)
+│   └── reducer.ts   Máquina de estados; recibe las tiradas del jugador
 ├── scene/           Escena 3D (@playcanvas/react)
 │   ├── DungeonScene.tsx  Composición: luz, cámara, salones, fichas
 │   ├── RoomModel.tsx     Salón: muros con puertas, antorchas, decoración
@@ -50,7 +56,8 @@ src/
 └── ui/              Interfaz DOM superpuesta al lienzo
     ├── HeroSelect.tsx    Selección de héroes y equipo
     ├── HUD.tsx           Paneles de héroe, oro, progreso
-    ├── EventPanel.tsx    Combate, pruebas, trampas, botín, final
+    ├── EventPanel.tsx    Marco de batalla RPG, pruebas, trampas, botín, final
+    ├── DiceTray.tsx      Bandeja de dados 3D con física (sync-ammo)
     └── LogPanel.tsx      Crónica de la aventura
 ```
 
@@ -96,3 +103,18 @@ respectivos catálogos: añadir uno nuevo es añadir una entrada.
 - `npm run build` — chequeo de tipos + build de producción en `dist/`
 - `npm run preview` — sirve el build de producción
 - `npm run lint` — oxlint
+
+## Notas de la mazmorra ramificada y los dados
+
+- La mazmorra sigue siendo una baraja, pero las cartas se materializan en una
+  rejilla: cada puerta cruzada hacia una celda vacía roba la siguiente carta.
+  Volver sobre tus pasos no roba carta ni repite eventos.
+- El generador garantiza que nunca se agoten las puertas: si al colocar un
+  salón no quedara frontera hacia lo inexplorado, abre una puerta de
+  emergencia (`forceFrontierEdge`).
+- Las tiradas del jugador son físicas de verdad (motor ammo vía `sync-ammo`):
+  el reducer nunca tira los dados del jugador — recibe `roll` en la acción.
+  Los monstruos sí tiran automáticamente en su turno.
+- `vite.config.ts` incluye `optimizeDeps.include: ['sync-ammo']`: sin eso, el
+  `import()` dinámico interno de `@playcanvas/react` no resuelve en modo dev y
+  la física nunca termina de cargar.

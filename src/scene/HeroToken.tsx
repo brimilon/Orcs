@@ -1,7 +1,7 @@
 // Ficha 3D de un héroe: figura low-poly construida con primitivas según la
 // clase, con animación de balanceo, desplazamiento suave y barra de vida.
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { Entity } from '@playcanvas/react'
 import { Render } from '@playcanvas/react/components'
 import { useAppEvent, useMaterial } from '@playcanvas/react/hooks'
@@ -110,11 +110,33 @@ function HeroBody({ hero }: { hero: HeroInstance }) {
   )
 }
 
-export function HeroToken({ hero, target }: { hero: HeroInstance; target: [number, number, number] }) {
+export function HeroToken({
+  hero,
+  target,
+  attackSeq = 0,
+}: {
+  hero: HeroInstance
+  target: [number, number, number]
+  attackSeq?: number
+}) {
   const rootRef = useRef<PcEntity>(null)
   const bobRef = useRef<PcEntity>(null)
   const pos = useRef(new Vec3(target[0], 0, target[2]))
   const t = useRef(Math.random() * 10)
+  // animación transitoria: embestida al atacar, sacudida al encajar un golpe
+  const anim = useRef<{ kind: 'lunge' | 'flinch'; t: number } | null>(null)
+  const prevAttackSeq = useRef(attackSeq)
+  const prevHp = useRef(hero.hp)
+
+  useEffect(() => {
+    if (attackSeq > 0 && attackSeq !== prevAttackSeq.current) anim.current = { kind: 'lunge', t: 0 }
+    prevAttackSeq.current = attackSeq
+  }, [attackSeq])
+
+  useEffect(() => {
+    if (hero.hp < prevHp.current && hero.alive) anim.current = { kind: 'flinch', t: 0 }
+    prevHp.current = hero.hp
+  }, [hero.hp, hero.alive])
 
   useAppEvent('update', (dt) => {
     t.current += dt
@@ -124,9 +146,25 @@ export function HeroToken({ hero, target }: { hero: HeroInstance; target: [numbe
       pos.current.lerp(pos.current, new Vec3(target[0], 0, target[2]), k)
       root.setPosition(pos.current)
     }
-    if (hero.alive) {
-      bobRef.current?.setLocalPosition(0, Math.sin(t.current * 2.2) * 0.05, 0)
+    if (!hero.alive) return
+    let ox = 0
+    let oz = 0
+    const a = anim.current
+    if (a) {
+      a.t += dt
+      if (a.kind === 'lunge') {
+        // arremete hacia el monstruo (+z) y vuelve
+        const DUR = 0.45
+        oz = Math.sin(Math.PI * Math.min(a.t / DUR, 1)) * 1.3
+        if (a.t >= DUR) anim.current = null
+      } else {
+        // tiembla hacia los lados al encajar el golpe
+        const DUR = 0.4
+        ox = Math.sin(a.t * 42) * 0.16 * (1 - a.t / DUR)
+        if (a.t >= DUR) anim.current = null
+      }
     }
+    bobRef.current?.setLocalPosition(ox, Math.sin(t.current * 2.2) * 0.05, oz)
   })
 
   return (

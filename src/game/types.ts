@@ -100,6 +100,7 @@ export type MonsterModelKind =
 export interface MonsterDef {
   id: string
   name: string
+  icon: string // retrato para la interfaz de combate
   hp: number
   attack: number // bonus a su tirada de ataque
   defense: number // dificultad para golpearlo
@@ -147,15 +148,19 @@ export type RoomEvent =
   | { type: 'prueba'; challengeId: string }
   | { type: 'trampa'; trapId: string }
 
+/** Carta de salón: no tiene posición hasta que el grupo la "roba" al cruzar una puerta. */
 export interface RoomCard {
   id: number
   name: string
-  pos: [number, number] // coordenadas de rejilla (x, z)
-  entry?: Dir
-  exit?: Dir
   event: RoomEvent
   seed: number
   isBoss?: boolean
+}
+
+/** Carta ya materializada en una celda de la rejilla. */
+export interface PlacedRoom {
+  card: RoomCard
+  pos: [number, number]
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +176,8 @@ export interface CombatState {
   monster: MonsterInstance
   round: number
   acted: number[] // índices de héroes que ya actuaron esta ronda
-  lastRoll?: { heroIdx: number; roll: number; total: number; hit: boolean }
+  // seq crece con cada tirada para que la escena dispare la animación de ataque
+  lastRoll?: { heroIdx: number; roll: number; total: number; hit: boolean; damage: number; seq: number }
 }
 
 export interface ChallengeAttempt {
@@ -202,6 +208,7 @@ export type Phase =
   | { t: 'info'; title: string; text: string }
   | { t: 'combat'; combat: CombatState }
   | { t: 'challenge'; challenge: ChallengeState }
+  | { t: 'trapRoll'; trap: TrapDef; heroIdx: number } // esperando la tirada de esquiva del jugador
   | { t: 'trap'; result: TrapResult }
   | { t: 'reward'; options: ItemInstance[]; picked?: number; source: string }
   | { t: 'victory' }
@@ -210,8 +217,19 @@ export type Phase =
 export interface GameState {
   phase: Phase
   heroes: HeroInstance[]
-  deck: RoomCard[] // salones aún no revelados
-  revealed: RoomCard[] // salones ya explorados (en orden)
+  deck: RoomCard[] // cartas de salón aún no robadas
+  placed: PlacedRoom[] // salones ya materializados en la rejilla
+  edges: string[] // aristas abiertas (puertas) entre celdas, ver edgeKey()
+  currentPos: [number, number] // celda donde está el grupo
   gold: number
   log: LogEntry[]
+}
+
+/** Petición de tirada: la bandeja de dados 3D la resuelve con la cara superior. */
+export interface DiceRequest {
+  title: string
+  detail?: string
+  bonus: number
+  target?: number
+  resolve: (roll: number) => void
 }

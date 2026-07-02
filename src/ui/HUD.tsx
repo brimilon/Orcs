@@ -83,12 +83,12 @@ function HeroPanel({
 }
 
 export function HUD({ state, dispatch }: { state: GameState; dispatch: (a: Action) => void }) {
-  const current = state.revealed[state.revealed.length - 1]
+  const current = state.placed.find((r) => r.pos[0] === state.currentPos[0] && r.pos[1] === state.currentPos[1])
   return (
     <>
       <div className="topbar">
-        <span className="room-name">📍 {current?.name}</span>
-        <span>🃏 Salones restantes: {state.deck.length}</span>
+        <span className="room-name">📍 {current?.card.name}</span>
+        <span>🃏 Cartas en la baraja: {state.deck.length}</span>
         <span>💰 Oro: {state.gold}</span>
       </div>
       <div className="hero-panels">

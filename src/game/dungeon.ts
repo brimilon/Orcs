@@ -1,13 +1,40 @@
-// Generación de la mazmorra: una baraja de cartas de salón sobre un camino
-// autoevitante en rejilla. Cada carta lleva un evento oculto que se revela
-// al entrar: nada (lo más probable), monstruo, sala de prueba o trampa.
+// La mazmorra: una baraja de cartas de salón que se materializan sobre una
+// rejilla a medida que el grupo cruza puertas. Las puertas son aristas
+// abiertas entre celdas; el mapa se bifurca y permite retroceder, y solo se
+// roba carta al entrar en una celda inexplorada.
 
-import type { ChallengeDef, Dir, RoomCard, RoomEvent, TrapDef } from './types'
+import type { ChallengeDef, Dir, PlacedRoom, RoomCard, RoomEvent, TrapDef } from './types'
 import { MONSTERS } from './monsters'
 
-export const DUNGEON_LENGTH = 12 // salones normales; al final espera el jefe
+export const DUNGEON_LENGTH = 12 // salones normales; la última carta es el jefe
 export const ROOM_SPACING = 10 // separación entre centros de salón en unidades de mundo
 export const ROOM_SIZE = 8
+
+export const DIRS: Dir[] = ['N', 'E', 'S', 'W']
+export const DELTA: Record<Dir, [number, number]> = { N: [0, 1], S: [0, -1], E: [1, 0], W: [-1, 0] }
+export const OPPOSITE: Record<Dir, Dir> = { N: 'S', S: 'N', E: 'W', W: 'E' }
+
+export const cellKey = (p: [number, number]): string => `${p[0]},${p[1]}`
+
+export const neighborCell = (p: [number, number], d: Dir): [number, number] => [
+  p[0] + DELTA[d][0],
+  p[1] + DELTA[d][1],
+]
+
+/** Clave canónica de una arista entre dos celdas adyacentes. */
+export function edgeKey(a: [number, number], b: [number, number]): string {
+  const [ka, kb] = [cellKey(a), cellKey(b)].sort()
+  return `${ka}|${kb}`
+}
+
+/** Centro del salón en coordenadas de mundo. */
+export function roomWorldPos(pos: [number, number]): [number, number, number] {
+  return [pos[0] * ROOM_SPACING, 0, pos[1] * ROOM_SPACING]
+}
+
+// ---------------------------------------------------------------------------
+// Pruebas y trampas
+// ---------------------------------------------------------------------------
 
 export const CHALLENGES: ChallengeDef[] = [
   {
@@ -105,66 +132,75 @@ function rollEvent(): RoomEvent {
   return { type: 'trampa', trapId: pick(TRAPS).id }
 }
 
-const DELTA: Record<Dir, [number, number]> = { N: [0, 1], S: [0, -1], E: [1, 0], W: [-1, 0] }
-export const OPPOSITE: Record<Dir, Dir> = { N: 'S', S: 'N', E: 'W', W: 'E' }
-
-/**
- * Camino autoevitante: dentro de una misma fila solo se avanza en una dirección
- * lateral fija, y hacia el norte siempre se entra en fila nueva, así el camino
- * nunca puede pisarse a sí mismo.
- */
-function buildPath(length: number): [number, number][] {
-  const path: [number, number][] = [[0, 0]]
-  let [x, z] = [0, 0]
-  let lateral: Dir = Math.random() < 0.5 ? 'E' : 'W'
-  for (let i = 1; i < length; i++) {
-    const goNorth = Math.random() < 0.6
-    const dir: Dir = goNorth ? 'N' : lateral
-    const [dx, dz] = DELTA[dir]
-    x += dx
-    z += dz
-    if (goNorth) lateral = Math.random() < 0.5 ? 'E' : 'W'
-    path.push([x, z])
-  }
-  return path
-}
-
-function dirBetween(a: [number, number], b: [number, number]): Dir {
-  if (b[1] > a[1]) return 'N'
-  if (b[1] < a[1]) return 'S'
-  if (b[0] > a[0]) return 'E'
-  return 'W'
-}
-
-/** Construye la baraja completa de salones: entrada, salones y guarida del jefe. */
-export function buildDungeon(): RoomCard[] {
+/** Baraja completa: entrada primero, guarida del jefe como última carta. */
+export function buildDeck(): RoomCard[] {
   const names = [...ROOM_NAMES].sort(() => Math.random() - 0.5)
-  const path = buildPath(DUNGEON_LENGTH + 2) // + entrada y guarida
-  const cards: RoomCard[] = path.map((pos, i) => {
+  const cards: RoomCard[] = []
+  for (let i = 0; i <= DUNGEON_LENGTH + 1; i++) {
     const isEntrance = i === 0
-    const isBoss = i === path.length - 1
-    const event: RoomEvent = isEntrance
-      ? { type: 'nada', text: 'La entrada de la mazmorra. El aire huele a piedra vieja y a moho.' }
-      : isBoss
-        ? { type: 'monstruo', monsterId: 'senor-cripta' }
-        : rollEvent()
-    return {
+    const isBoss = i === DUNGEON_LENGTH + 1
+    cards.push({
       id: i,
       name: isEntrance ? 'Entrada de la Mazmorra' : isBoss ? 'Guarida del Señor de la Cripta' : names[(i - 1) % names.length],
-      pos,
-      event,
+      event: isEntrance
+        ? { type: 'nada', text: 'La entrada de la mazmorra. El aire huele a piedra vieja y a moho.' }
+        : isBoss
+          ? { type: 'monstruo', monsterId: 'senor-cripta' }
+          : rollEvent(),
       seed: Math.floor(Math.random() * 1e9),
       isBoss,
-    }
-  })
-  for (let i = 0; i < cards.length; i++) {
-    if (i > 0) cards[i].entry = dirBetween(cards[i].pos, cards[i - 1].pos)
-    if (i < cards.length - 1) cards[i].exit = dirBetween(cards[i].pos, cards[i + 1].pos)
+    })
   }
   return cards
 }
 
-/** Centro del salón en coordenadas de mundo. */
-export function roomWorldPos(card: RoomCard): [number, number, number] {
-  return [card.pos[0] * ROOM_SPACING, 0, card.pos[1] * ROOM_SPACING]
+/**
+ * Puertas de un salón recién colocado: siempre la de entrada, y con suerte
+ * varias más hacia celdas vacías (ahí nacen las bifurcaciones).
+ */
+export function chooseDoors(pos: [number, number], entryDir: Dir | null, occupied: Set<string>): Dir[] {
+  const doors: Dir[] = entryDir ? [entryDir] : []
+  for (const d of DIRS) {
+    if (d === entryDir) continue
+    const empty = !occupied.has(cellKey(neighborCell(pos, d)))
+    if (empty && Math.random() < 0.5) doors.push(d)
+  }
+  // garantiza al menos una salida hacia lo inexplorado si es posible
+  const hasExitToEmpty = doors.some((d) => !occupied.has(cellKey(neighborCell(pos, d))))
+  if (!hasExitToEmpty) {
+    const candidates = DIRS.filter((d) => d !== entryDir && !occupied.has(cellKey(neighborCell(pos, d))))
+    if (candidates.length) doors.push(pick(candidates))
+  }
+  return doors
+}
+
+/** ¿Queda alguna puerta abierta hacia una celda inexplorada? */
+export function hasFrontier(placed: PlacedRoom[], edges: string[]): boolean {
+  const occupied = new Set(placed.map((r) => cellKey(r.pos)))
+  const open = new Set(edges)
+  return placed.some((room) =>
+    DIRS.some((d) => {
+      const n = neighborCell(room.pos, d)
+      return open.has(edgeKey(room.pos, n)) && !occupied.has(cellKey(n))
+    }),
+  )
+}
+
+/** Abre una puerta de emergencia hacia una celda vacía para no encerrar al grupo. */
+export function forceFrontierEdge(placed: PlacedRoom[]): string | null {
+  const occupied = new Set(placed.map((r) => cellKey(r.pos)))
+  const rooms = [...placed].sort(() => Math.random() - 0.5)
+  for (const room of rooms) {
+    for (const d of DIRS) {
+      const n = neighborCell(room.pos, d)
+      if (!occupied.has(cellKey(n))) return edgeKey(room.pos, n)
+    }
+  }
+  return null
+}
+
+/** Direcciones con puerta abierta desde una celda. */
+export function openDirsFrom(pos: [number, number], edges: string[]): Dir[] {
+  const open = new Set(edges)
+  return DIRS.filter((d) => open.has(edgeKey(pos, neighborCell(pos, d))))
 }

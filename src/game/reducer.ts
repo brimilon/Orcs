@@ -1,4 +1,6 @@
-// Máquina de estados del juego: explorar → revelar salón → resolver evento.
+// Máquina de estados del juego: moverse por las puertas → robar carta al
+// pisar celda nueva → resolver su evento. Las tiradas del jugador llegan
+// desde la bandeja de dados 3D; el reducer solo tira por los monstruos.
 
 import type {
   CombatState,
@@ -8,10 +10,23 @@ import type {
   LogEntry,
   MonsterInstance,
 } from './types'
-import { STAT_LABEL } from './types'
+import { STAT_LABEL, type Dir } from './types'
 import { createHero, HEROES } from './heroes'
 import { MONSTER_BY_ID } from './monsters'
-import { buildDungeon, CHALLENGE_BY_ID, LOOT_COMUN, TRAP_BY_ID } from './dungeon'
+import {
+  buildDeck,
+  cellKey,
+  CHALLENGE_BY_ID,
+  chooseDoors,
+  DIRS,
+  edgeKey,
+  forceFrontierEdge,
+  hasFrontier,
+  LOOT_COMUN,
+  neighborCell,
+  OPPOSITE,
+  TRAP_BY_ID,
+} from './dungeon'
 import { instantiate, ITEMS } from './items'
 import {
   armorOf,
@@ -25,15 +40,18 @@ import {
   weaponOf,
 } from './logic'
 
+// Las tiradas del jugador (`roll`) llegan desde la bandeja de dados 3D:
+// el reducer nunca tira los dados del jugador, solo los del monstruo.
 export type Action =
   | { type: 'START_GAME'; picks: { heroId: string; weaponId: string; armorId: string }[] }
-  | { type: 'ADVANCE' }
+  | { type: 'MOVE'; dir: Dir }
   | { type: 'CONFIRM' } // cierra paneles informativos (nada / trampa)
-  | { type: 'COMBAT_ATTACK'; heroIdx: number }
+  | { type: 'COMBAT_ATTACK'; heroIdx: number; roll: number }
   | { type: 'COMBAT_DEFEND'; heroIdx: number }
   | { type: 'COMBAT_USE_ITEM'; heroIdx: number; itemUid: number }
-  | { type: 'CHALLENGE_ATTEMPT'; heroIdx: number }
-  | { type: 'CHALLENGE_REROLL' }
+  | { type: 'CHALLENGE_ATTEMPT'; heroIdx: number; roll: number }
+  | { type: 'CHALLENGE_REROLL'; roll: number }
+  | { type: 'TRAP_ROLL'; roll: number }
   | { type: 'CHALLENGE_RESOLVE' } // acepta el resultado (éxito → botín, fallo → seguir)
   | { type: 'CHALLENGE_SKIP' }
   | { type: 'REWARD_PICK'; optionIdx: number }
@@ -46,7 +64,9 @@ export const initialState: GameState = {
   phase: { t: 'heroSelect' },
   heroes: [],
   deck: [],
-  revealed: [],
+  placed: [],
+  edges: [],
+  currentPos: [0, 0],
   gold: 0,
   log: [],
 }
@@ -133,6 +153,10 @@ function giveItem(state: GameState, heroIdx: number, item: ItemInstance): { stat
   return { state: { ...state, heroes }, logs }
 }
 
+function partyWipe(state: GameState): GameState {
+  return withLog({ ...state, phase: { t: 'defeat' } }, entry('La mazmorra reclama a sus intrusos. Derrota.', 'bad'))
+}
+
 // ---------------------------------------------------------------------------
 // Combate
 // ---------------------------------------------------------------------------
@@ -163,12 +187,7 @@ function monsterTurn(state: GameState, combat: CombatState): GameState {
       )
     }
   }
-  if (livingHeroes(next.heroes).length === 0) {
-    return withLog(
-      { ...next, phase: { t: 'defeat' } },
-      entry('La mazmorra reclama a sus intrusos. Derrota.', 'bad'),
-    )
-  }
+  if (livingHeroes(next.heroes).length === 0) return partyWipe(next)
   const heroes = next.heroes.map((h) => ({ ...h, defending: false }))
   return {
     ...next,
@@ -226,19 +245,67 @@ export function reducer(state: GameState, action: Action): GameState {
         if (!def) throw new Error(`Héroe desconocido: ${p.heroId}`)
         return createHero(def, p.weaponId, p.armorId)
       })
-      const deck = buildDungeon()
-      const [entrance, ...rest] = deck
+      const [entrance, ...deck] = buildDeck()
+      const start: [number, number] = [0, 0]
+      const occupied = new Set([cellKey(start)])
+      const doors = chooseDoors(start, null, occupied)
+      // la entrada siempre ofrece al menos dos caminos
+      while (doors.length < 2) {
+        const missing = DIRS.filter((d) => !doors.includes(d))
+        doors.push(missing[Math.floor(Math.random() * missing.length)])
+      }
+      const edges = doors.map((d) => edgeKey(start, neighborCell(start, d)))
       const names = heroes.map((h) => h.def.name).join(' y ')
       return withLog(
-        { phase: { t: 'explore' }, heroes, deck: rest, revealed: [entrance], gold: 0, log: [] },
-        entry(`${names} descienden a la mazmorra. ${rest.length} salones os separan del Señor de la Cripta.`, 'event'),
+        {
+          phase: { t: 'explore' },
+          heroes,
+          deck,
+          placed: [{ card: entrance, pos: start }],
+          edges,
+          currentPos: start,
+          gold: 0,
+          log: [],
+        },
+        entry(`${names} descienden a la mazmorra. ${deck.length} cartas os separan del Señor de la Cripta.`, 'event'),
       )
     }
 
-    case 'ADVANCE': {
-      if (state.phase.t !== 'explore' || state.deck.length === 0) return state
+    case 'MOVE': {
+      if (state.phase.t !== 'explore') return state
+      const from = state.currentPos
+      const to = neighborCell(from, action.dir)
+      if (!state.edges.includes(edgeKey(from, to))) return state
+
+      // retroceder o volver a un salón ya explorado: sin evento
+      const existing = state.placed.find((r) => cellKey(r.pos) === cellKey(to))
+      if (existing) {
+        return withLog(
+          { ...state, currentPos: to },
+          entry(`Regresáis a ${existing.card.name}.`, 'info'),
+        )
+      }
+
+      if (state.deck.length === 0) return state
       const [card, ...deck] = state.deck
-      let next: GameState = { ...state, deck, revealed: [...state.revealed, card] }
+      const occupied = new Set(state.placed.map((r) => cellKey(r.pos)))
+      occupied.add(cellKey(to))
+      const entryDir = OPPOSITE[action.dir]
+      // la guarida del jefe es un callejón sin salida deliberado
+      const doors = card.isBoss ? [entryDir] : chooseDoors(to, entryDir, occupied)
+      let edges = [...state.edges]
+      for (const d of doors) {
+        const k = edgeKey(to, neighborCell(to, d))
+        if (!edges.includes(k)) edges.push(k)
+      }
+      const placed = [...state.placed, { card, pos: to }]
+      // que nunca se agoten las puertas mientras queden cartas
+      if (deck.length > 0 && !hasFrontier(placed, edges)) {
+        const emergency = forceFrontierEdge(placed)
+        if (emergency) edges = [...edges, emergency]
+      }
+
+      let next: GameState = { ...state, deck, placed, edges, currentPos: to }
       next = withLog(next, entry(`Entráis en: ${card.name}.`, 'event'))
       const ev = card.event
       switch (ev.type) {
@@ -285,28 +352,37 @@ export function reducer(state: GameState, action: Action): GameState {
               entry(`🪤 ${trap.name}: ${ward.name} de ${hero.def.name} anula la trampa.`, 'good'),
             )
           }
-          const roll = rollD6()
-          const total = roll + statOf(hero, trap.stat) + luckOf(hero)
-          const avoided = total >= trap.difficulty
-          if (avoided) {
-            return withLog(
-              { ...next, phase: { t: 'trap', result: { trap, heroIdx, warded: false, roll, total, avoided, damage: 0 } } },
-              entry(`🪤 ${trap.name}: ${hero.def.name} la esquiva (🎲${roll} → ${total} vs ${trap.difficulty}).`, 'good'),
-            )
-          }
-          const { hero: hurt, died } = damageHero(hero, trap.damage)
-          const heroes = next.heroes.map((h, i) => (i === heroIdx ? hurt : h))
-          next = withLog(
-            { ...next, heroes, phase: { t: 'trap', result: { trap, heroIdx, warded: false, roll, total, avoided, damage: trap.damage } } },
-            entry(`🪤 ${trap.name}: ${hero.def.name} cae en ella (🎲${roll} → ${total} vs ${trap.difficulty}) y sufre ${trap.damage} de daño.`, 'bad'),
+          // el héroe debe tirar el dado para esquivarla
+          return withLog(
+            { ...next, phase: { t: 'trapRoll', trap, heroIdx } },
+            entry(`🪤 ¡${trap.name}! ${hero.def.name} debe reaccionar.`, 'bad'),
           )
-          if (died) next = withLog(next, entry(`☠️ ${hero.def.name} ha caído.`, 'bad'))
-          if (livingHeroes(heroes).length === 0) {
-            return withLog({ ...next, phase: { t: 'defeat' } }, entry('La mazmorra reclama a sus intrusos. Derrota.', 'bad'))
-          }
-          return next
         }
       }
+      return next
+    }
+
+    case 'TRAP_ROLL': {
+      if (state.phase.t !== 'trapRoll') return state
+      const { trap, heroIdx } = state.phase
+      const hero = state.heroes[heroIdx]
+      const roll = action.roll
+      const total = roll + statOf(hero, trap.stat) + luckOf(hero)
+      const avoided = total >= trap.difficulty
+      if (avoided) {
+        return withLog(
+          { ...state, phase: { t: 'trap', result: { trap, heroIdx, warded: false, roll, total, avoided, damage: 0 } } },
+          entry(`🪤 ${trap.name}: ${hero.def.name} la esquiva (🎲${roll} → ${total} vs ${trap.difficulty}).`, 'good'),
+        )
+      }
+      const { hero: hurt, died } = damageHero(hero, trap.damage)
+      const heroes = state.heroes.map((h, i) => (i === heroIdx ? hurt : h))
+      let next = withLog(
+        { ...state, heroes, phase: { t: 'trap', result: { trap, heroIdx, warded: false, roll, total, avoided, damage: trap.damage } } },
+        entry(`🪤 ${trap.name}: ${hero.def.name} cae en ella (🎲${roll} → ${total} vs ${trap.difficulty}) y sufre ${trap.damage} de daño.`, 'bad'),
+      )
+      if (died) next = withLog(next, entry(`☠️ ${hero.def.name} ha caído.`, 'bad'))
+      if (livingHeroes(heroes).length === 0) return partyWipe(next)
       return next
     }
 
@@ -325,21 +401,21 @@ export function reducer(state: GameState, action: Action): GameState {
       const hero = state.heroes[action.heroIdx]
       if (!hero.alive || combat.acted.includes(action.heroIdx)) return state
       const weapon = weaponOf(hero)
-      const roll = rollD6()
+      const roll = action.roll
       const buff = hero.buffAttack
       const total = roll + statOf(hero, weapon.stat) + buff
       const hit = total >= combat.monster.def.defense
       const crit = roll === 6
+      const dmg = hit ? weapon.damage + (crit ? 1 : 0) : 0
       const heroes = state.heroes.map((h, i) => (i === action.heroIdx ? { ...h, buffAttack: 0 } : h))
       const acted = [...combat.acted, action.heroIdx]
       const newCombat: CombatState = {
         ...combat,
         acted,
-        lastRoll: { heroIdx: action.heroIdx, roll, total, hit },
+        lastRoll: { heroIdx: action.heroIdx, roll, total, hit, damage: dmg, seq: (combat.lastRoll?.seq ?? 0) + 1 },
       }
       let next: GameState = { ...state, heroes }
       if (hit) {
-        const dmg = weapon.damage + (crit ? 1 : 0)
         next = withLog(
           next,
           entry(
@@ -382,7 +458,7 @@ export function reducer(state: GameState, action: Action): GameState {
       if (!item) return state
       const applied = applyConsumable(state, action.heroIdx, item, true)
       if (!applied) return state
-      let next = withLog(applied.state, ...applied.logs)
+      const next = withLog(applied.state, ...applied.logs)
       const newCombat = { ...combat, acted: [...combat.acted, action.heroIdx] }
       if (applied.monsterDamage > 0) {
         const afterDmg = applyMonsterDamage(next, newCombat, applied.monsterDamage)
@@ -399,7 +475,7 @@ export function reducer(state: GameState, action: Action): GameState {
       const { challenge } = state.phase.challenge
       const hero = state.heroes[action.heroIdx]
       if (!hero.alive) return state
-      const roll = rollD6()
+      const roll = action.roll
       const total = roll + statOf(hero, challenge.stat) + luckOf(hero)
       const success = total >= challenge.difficulty
       const next = withLog(
@@ -425,7 +501,7 @@ export function reducer(state: GameState, action: Action): GameState {
       const heroes = state.heroes.map((h, i) =>
         i === attempt.heroIdx ? { ...h, bag: h.bag.filter((b) => b.uid !== rerollItem.uid) } : h,
       )
-      const roll = rollD6()
+      const roll = action.roll
       const total = roll + statOf(hero, challenge.stat) + luckOf(hero)
       const success = total >= challenge.difficulty
       const next = withLog(
@@ -457,9 +533,7 @@ export function reducer(state: GameState, action: Action): GameState {
         entry(`${hero.def.name} paga el fallo con 1 PV.`, 'bad'),
       )
       if (died) next = withLog(next, entry(`☠️ ${hero.def.name} ha caído.`, 'bad'))
-      if (livingHeroes(heroes).length === 0) {
-        return withLog({ ...next, phase: { t: 'defeat' } }, entry('La mazmorra reclama a sus intrusos. Derrota.', 'bad'))
-      }
+      if (livingHeroes(heroes).length === 0) return partyWipe(next)
       return next
     }
 

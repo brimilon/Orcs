@@ -189,8 +189,18 @@ function Spikes({ seed }: { seed: number }) {
   )
 }
 
-export function RoomModel({ card, lit }: { card: RoomCard; lit: boolean }) {
-  const [wx, , wz] = roomWorldPos(card)
+export function RoomModel({
+  card,
+  pos,
+  doors,
+  lit,
+}: {
+  card: RoomCard
+  pos: [number, number]
+  doors: Dir[]
+  lit: boolean
+}) {
+  const [wx, , wz] = roomWorldPos(pos)
   const tint = useMemo(() => {
     const rng = mulberry32(card.seed)
     const base = card.isBoss ? 0.3 : 0.4 + rng() * 0.1
@@ -203,7 +213,7 @@ export function RoomModel({ card, lit }: { card: RoomCard; lit: boolean }) {
   const decor = useMemo(() => buildDecor(card.seed), [card.seed])
 
   const sides: Dir[] = ['N', 'S', 'E', 'W']
-  const doorSides = new Set([card.entry, card.exit].filter(Boolean) as Dir[])
+  const doorSides = new Set(doors)
   const corner = HALF - 0.6
 
   return (
@@ -236,8 +246,8 @@ export function RoomModel({ card, lit }: { card: RoomCard; lit: boolean }) {
   )
 }
 
-/** Pasillo corto entre dos salones consecutivos. */
-export function Corridor({ from, to }: { from: RoomCard; to: RoomCard }) {
+/** Pasillo corto entre dos celdas conectadas. */
+export function Corridor({ from, to }: { from: [number, number]; to: [number, number] }) {
   const floor = useMaterial({ diffuse: '#3c3c46' })
   const wall = useMaterial({ diffuse: '#44444f' })
   const [ax, , az] = roomWorldPos(from)
@@ -248,7 +258,7 @@ export function Corridor({ from, to }: { from: RoomCard; to: RoomCard }) {
   const len = ROOM_SPACING - ROOM_SIZE + 1
   const rotY = horizontal ? 90 : 0
   return (
-    <Entity name={`corridor-${from.id}-${to.id}`} position={[mx, 0, mz]} rotation={[0, rotY, 0]}>
+    <Entity name={`corridor-${from.join(',')}-${to.join(',')}`} position={[mx, 0, mz]} rotation={[0, rotY, 0]}>
       <Entity position={[0, -0.25, 0]} scale={[DOOR_W, 0.5, len]}>
         <Render type="box" material={floor} />
       </Entity>

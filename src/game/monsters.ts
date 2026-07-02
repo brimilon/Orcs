@@ -5,6 +5,7 @@ import type { MonsterDef } from './types'
 export const MONSTERS: MonsterDef[] = [
   {
     id: 'rata-gigante',
+    icon: '🐀',
     name: 'Rata gigante',
     hp: 4,
     attack: 0,
@@ -18,6 +19,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'goblin',
+    icon: '👺',
     name: 'Goblin saqueador',
     hp: 5,
     attack: 1,
@@ -31,6 +33,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'slime',
+    icon: '🫧',
     name: 'Limo ambarino',
     hp: 7,
     attack: 0,
@@ -44,6 +47,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'murcielago',
+    icon: '🦇',
     name: 'Murciélago espectral',
     hp: 4,
     attack: 2,
@@ -57,6 +61,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'esqueleto',
+    icon: '💀',
     name: 'Esqueleto guardián',
     hp: 6,
     attack: 1,
@@ -70,6 +75,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'arana',
+    icon: '🕷️',
     name: 'Araña de cripta',
     hp: 6,
     attack: 2,
@@ -83,6 +89,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'cultista',
+    icon: '🕯️',
     name: 'Cultista de la Llama Fría',
     hp: 7,
     attack: 2,
@@ -96,6 +103,7 @@ export const MONSTERS: MonsterDef[] = [
   },
   {
     id: 'orco',
+    icon: '👹',
     name: 'Orco carcelero',
     hp: 10,
     attack: 2,
@@ -111,6 +119,7 @@ export const MONSTERS: MonsterDef[] = [
 
 export const BOSS: MonsterDef = {
   id: 'senor-cripta',
+    icon: '😈',
   name: 'El Señor de la Cripta',
   hp: 18,
   attack: 3,

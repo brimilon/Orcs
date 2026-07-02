@@ -13,7 +13,8 @@
     "@playcanvas/react": "^0.11.5",
     "playcanvas": "2.11.8",
     "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react-dom": "^19.2.7",
+    "sync-ammo": "^0.1.2"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",
